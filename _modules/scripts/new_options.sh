@@ -60,6 +60,8 @@ adapt_new_options() {
   "ACME_DNS_CHALLENGE"
   "ACME_DNS_PROVIDER"
   "ACME_ACCOUNT_EMAIL"
+  "NGINX_MAX_BODY_SIZE"
+  "ACME_KEY_TYPE"
   )
 
   sed -i --follow-symlinks '$a\' mailcow.conf
@@ -111,16 +113,16 @@ adapt_new_options() {
             echo "SQL_PORT=127.0.0.1:13306" >> mailcow.conf
             ;;
         API_KEY)
-            echo '# Create or override API key for web UI' >> mailcow.conf
+            echo '# Read-write service API key, shown read-only in the web UI' >> mailcow.conf
             echo "#API_KEY=" >> mailcow.conf
             ;;
         API_KEY_READ_ONLY)
-            echo '# Create or override read-only API key for web UI' >> mailcow.conf
+            echo '# Read-only service API key, shown read-only in the web UI' >> mailcow.conf
             echo "#API_KEY_READ_ONLY=" >> mailcow.conf
             ;;
         API_ALLOW_FROM)
-            echo '# Must be set for API_KEY to be active' >> mailcow.conf
-            echo '# IPs only, no networks (networks can be set via UI)' >> mailcow.conf
+            echo '# Must be set for API_KEY and API_KEY_READ_ONLY to be active' >> mailcow.conf
+            echo '# Comma separated list of IPs/networks' >> mailcow.conf
             echo "#API_ALLOW_FROM=" >> mailcow.conf
             ;;
         SNAT_TO_SOURCE)
@@ -308,6 +310,26 @@ adapt_new_options() {
         ACME_ACCOUNT_EMAIL)
             echo '# Account email for ACME DNS-01 challenge registration' >> mailcow.conf
             echo 'ACME_ACCOUNT_EMAIL=me@example.com' >> mailcow.conf
+            ;;
+        NGINX_MAX_BODY_SIZE)
+            echo '# Maximum request size for SOGo webmail, CalDAV/CardDAV and ActiveSync, e.g. 128m or 1g - 0 means unlimited' >> mailcow.conf
+            echo '# Keep it above the message size limit of Postfix (100 MB by default). The mailcow UI and API stay limited to 64m.' >> mailcow.conf
+            echo 'NGINX_MAX_BODY_SIZE=128m' >> mailcow.conf
+            ;;
+        ACME_KEY_TYPE)
+            # keep the key type of the current certificate, without one the type the ACME client used so far
+            KEY_TYPE=rsa
+            if [[ -s data/assets/ssl/cert.pem ]] && ! cmp -s data/assets/ssl/cert.pem data/assets/ssl-example/cert.pem; then
+              if openssl x509 -in data/assets/ssl/cert.pem -noout -text 2>/dev/null | grep -q 'id-ecPublicKey'; then
+                KEY_TYPE=ecdsa
+              fi
+            elif [[ "${ACME_DNS_CHALLENGE}" =~ ^([yY][eE][sS]|[yY])+$ ]]; then
+              KEY_TYPE=ecdsa
+            fi
+            echo '# Key type of the ACME certificates - ecdsa (P-256) or rsa (4096 bit)' >> mailcow.conf
+            echo '# Both keys are kept, switching requests the certificates for the other key. Some older devices only support RSA.' >> mailcow.conf
+            echo '# With DANE, publish the TLSA records of both keys (see the DNS check in the mailcow UI), then switching is safe.' >> mailcow.conf
+            echo "ACME_KEY_TYPE=${KEY_TYPE}" >> mailcow.conf
             ;;
         *)
             echo "${option}=" >> mailcow.conf

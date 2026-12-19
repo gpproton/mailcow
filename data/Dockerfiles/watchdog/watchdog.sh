@@ -43,6 +43,19 @@ while ! mariadb-admin status --skip-ssl --socket=/var/run/mysqld/mysqld.sock -u$
   sleep 2
 done
 
+# Wait for the schema update (DB_VERSION) at startup, do not restart them meanwhile.
+DBV_NOW=$(mariadb --skip-ssl --socket=/var/run/mysqld/mysqld.sock -u${DBUSER} -p${DBPASS} ${DBNAME} -e "SELECT version FROM versions WHERE application = 'db_schema';" -BN)
+DBV_WAIT=0
+while [[ "${DBV_NOW}" != "${DB_VERSION}" ]] && [[ ${DBV_WAIT} -lt 60 ]]; do
+  echo "Waiting for schema update..."
+  sleep 5
+  DBV_WAIT=$((DBV_WAIT + 1))
+  DBV_NOW=$(mariadb --skip-ssl --socket=/var/run/mysqld/mysqld.sock -u${DBUSER} -p${DBPASS} ${DBNAME} -e "SELECT version FROM versions WHERE application = 'db_schema';" -BN)
+done
+if [[ "${DBV_NOW}" != "${DB_VERSION}" ]]; then
+  echo -e "\e[31m$(date) - DB schema is ${DBV_NOW}, expected ${DB_VERSION} - starting checks anyway, check the php-fpm log (init_db)\e[0m"
+fi
+
 # Do not attempt to write to slave
 if [[ ! -z ${REDIS_SLAVEOF_IP} ]]; then
   REDIS_CMDLINE="redis-cli -h ${REDIS_SLAVEOF_IP} -p ${REDIS_SLAVEOF_PORT} -a ${REDISPASS} --no-auth-warning"
@@ -142,14 +155,15 @@ function notify_error() {
       CHECK_FOR_VALID_MX=$(dig +short ${RCPT_DOMAIN} mx)
       if [[ -z ${CHECK_FOR_VALID_MX} ]]; then
         log_msg "Cannot determine MX for ${rcpt}, skipping email notification..."
-        return 1
+        continue
       fi
-      [ -f "/tmp/${1}" ] && BODY="/tmp/${1}"
+      MAIL_BODY="${BODY}"
+      [ -f "/tmp/${1}" ] && MAIL_BODY="/tmp/${1}"
       timeout 10s ./smtp-cli --missing-modules-ok \
         "${SMTP_VERBOSE}" \
         --charset=UTF-8 \
         --subject="${SUBJECT}" \
-        --body-plain="${BODY}" \
+        --body-plain="${MAIL_BODY}" \
         --add-header="X-Priority: 1" \
         --to=${rcpt} \
         --from="watchdog@${MAILCOW_HOSTNAME}" \
@@ -174,12 +188,21 @@ function notify_error() {
       return 1
     fi
 
-    # Escape subject and body (https://stackoverflow.com/a/2705678)
-    ESCAPED_SUBJECT=$(echo ${SUBJECT} | sed -e 's/[\/&]/\\&/g')
-    ESCAPED_BODY=$(echo ${BODY} | sed -e 's/[\/&]/\\&/g')
+    WEBHOOK_TEXT="${BODY}"
+    if [[ -s "/tmp/${1}" ]]; then
+      if [[ ${1} == "fail2ban" ]]; then
+        WEBHOOK_TEXT="$(head -c 1500 "/tmp/${1}")"
+      else
+        WEBHOOK_TEXT="$(tail -c 1500 "/tmp/${1}")"
+      fi
+    fi
+
+    # Escape subject and body for JSON strings and the sed replacement
+    ESCAPED_SUBJECT=$(printf '%s' "${SUBJECT}" | jq -Rsr '@json | .[1:-1]' | sed -e 's/[\/&\\]/\\&/g')
+    ESCAPED_BODY=$(printf '%s' "${WEBHOOK_TEXT}" | jq -Rsr '@json | .[1:-1]' | sed -e 's/[\/&\\]/\\&/g')
 
     # Replace subject and body placeholders
-    WEBHOOK_BODY=$(echo ${WATCHDOG_NOTIFY_WEBHOOK_BODY} | sed -e "s/\$SUBJECT\|\${SUBJECT}/$ESCAPED_SUBJECT/g" -e "s/\$BODY\|\${BODY}/$ESCAPED_BODY/g")
+    WEBHOOK_BODY=$(printf '%s' "${WATCHDOG_NOTIFY_WEBHOOK_BODY}" | sed -e "s/\$SUBJECT\|\${SUBJECT}/$ESCAPED_SUBJECT/g" -e "s/\$BODY\|\${BODY}/$ESCAPED_BODY/g")
 
     # POST to webhook
     curl -X POST -H "Content-Type: application/json" ${CURL_VERBOSE} -d "${WEBHOOK_BODY}" ${WATCHDOG_NOTIFY_WEBHOOK}

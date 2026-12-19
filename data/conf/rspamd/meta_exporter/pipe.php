@@ -109,7 +109,7 @@ foreach ($rcpts as $rcpt) {
   }
 
   // Skip if domain is excluded
-  if (in_array($parsed_rcpt['domain'], $exclude_domains)) {
+  if (is_array($exclude_domains) && in_array($parsed_rcpt['domain'], $exclude_domains)) {
     error_log(sprintf("QUARANTINE: Skipped domain %s", $parsed_rcpt['domain']) . PHP_EOL);
     continue;
   }
@@ -131,19 +131,23 @@ foreach ($rcpts as $rcpt) {
     ));
     $gotos = $stmt->fetch(PDO::FETCH_ASSOC)['goto'];
     if (empty($gotos)) {
+      $stmt = $pdo->prepare("SELECT `username` FROM `mailbox`, `alias_domain`
+        WHERE `alias_domain`.`alias_domain` = :domain
+          AND `mailbox`.`username` = CONCAT(:local, '@', `alias_domain`.`target_domain`)
+          AND (`mailbox`.`active` = '1' OR `mailbox`.`active` = '2')
+          AND `alias_domain`.`active` = '1'");
+      $stmt->execute(array(
+        ':domain' => $parsed_rcpt['domain'],
+        ':local' => $parsed_rcpt['local']
+      ));
+      $gotos = $stmt->fetch(PDO::FETCH_ASSOC)['username'];
+    }
+    if (empty($gotos)) {
       $stmt = $pdo->prepare("SELECT `goto` FROM `alias` WHERE `address` = :rcpt AND `active` = '1'");
       $stmt->execute(array(
         ':rcpt' => '@' . $parsed_rcpt['domain']
       ));
       $gotos = $stmt->fetch(PDO::FETCH_ASSOC)['goto'];
-    }
-    if (empty($gotos)) {
-      $stmt = $pdo->prepare("SELECT `target_domain` FROM `alias_domain` WHERE `alias_domain` = :rcpt AND `active` = '1'");
-      $stmt->execute(array(':rcpt' => $parsed_rcpt['domain']));
-      $goto_branch = $stmt->fetch(PDO::FETCH_ASSOC)['target_domain'];
-      if ($goto_branch) {
-        $gotos = $parsed_rcpt['local'] . '@' . $goto_branch;
-      }
     }
     $gotos_array = explode(',', $gotos);
 
@@ -216,8 +220,9 @@ foreach ($rcpts as $rcpt) {
 foreach ($rcpt_final_mailboxes as $rcpt_final) {
   error_log("QUARANTINE: quarantine pipe: processing quarantine message for rcpt " . $rcpt_final . PHP_EOL);
   try {
-    $stmt = $pdo->prepare("INSERT INTO `quarantine` (`qid`, `subject`, `score`, `sender`, `rcpt`, `symbols`, `user`, `ip`, `msg`, `action`, `fuzzy_hashes`)
-      VALUES (:qid, :subject, :score, :sender, :rcpt, :symbols, :user, :ip, :msg, :action, :fuzzy_hashes)");
+    // qhash is the secret of the release/delete links in notifications, so it must not be derivable
+    $stmt = $pdo->prepare("INSERT INTO `quarantine` (`qid`, `subject`, `score`, `sender`, `rcpt`, `symbols`, `user`, `ip`, `msg`, `action`, `fuzzy_hashes`, `qhash`)
+      VALUES (:qid, :subject, :score, :sender, :rcpt, :symbols, :user, :ip, :msg, :action, :fuzzy_hashes, :qhash)");
     $stmt->execute(array(
       ':qid' => $qid,
       ':subject' => $subject,
@@ -229,11 +234,9 @@ foreach ($rcpt_final_mailboxes as $rcpt_final) {
       ':ip' => $ip,
       ':msg' => $raw_data,
       ':action' => $action,
-      ':fuzzy_hashes' => $fuzzy
+      ':fuzzy_hashes' => $fuzzy,
+      ':qhash' => bin2hex(random_bytes(32))
     ));
-    $lastId = $pdo->lastInsertId();
-    $stmt_update = $pdo->prepare("UPDATE `quarantine` SET `qhash` = SHA2(CONCAT(`id`, `qid`), 256) WHERE `id` = :id");
-    $stmt_update->execute(array(':id' => $lastId));
     $stmt = $pdo->prepare('DELETE FROM `quarantine` WHERE `rcpt` = :rcpt AND `id` NOT IN (
       SELECT `id`
       FROM (

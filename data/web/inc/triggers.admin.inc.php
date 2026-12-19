@@ -30,6 +30,7 @@ if (isset($_POST["verify_fido2_login"])) {
     "user" => "admin"
   ));
   if (is_array($res) && $res['role'] == "admin" && !empty($res['username'])){
+    session_regenerate_id(true);
     $_SESSION["mailcow_cc_username"] = $res['username'];
     $_SESSION["mailcow_cc_role"] = $res['role'];
     $_SESSION["fido2_cid"] = $res['cid'];
@@ -98,22 +99,6 @@ if (isset($_SESSION['mailcow_cc_role']) && $_SESSION['mailcow_cc_role'] == "admi
   // Some actions will not be available via API
 	if (isset($_POST["license_validate_now"])) {
 		license('verify');
-	}
-  if (isset($_POST["admin_api"])) {
-    if (isset($_POST["admin_api"]["ro"])) {
-      admin_api('ro', 'edit', $_POST);
-    }
-    elseif (isset($_POST["admin_api"]["rw"])) {
-      admin_api('rw', 'edit', $_POST);
-    }
-	}
-  if (isset($_POST["admin_api_regen_key"])) {
-    if (isset($_POST["admin_api_regen_key"]["ro"])) {
-      admin_api('ro', 'regen_key', $_POST);
-    }
-    elseif (isset($_POST["admin_api_regen_key"]["rw"])) {
-      admin_api('rw', 'regen_key', $_POST);
-    }
 	}
 	if (isset($_POST["rspamd_ui"])) {
 		rspamd_ui('edit', $_POST);

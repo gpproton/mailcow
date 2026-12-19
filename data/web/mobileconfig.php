@@ -12,6 +12,10 @@ if (!isset($_SESSION['mailcow_cc_role']) || $_SESSION['mailcow_cc_role'] != 'use
   header('Location: index.php?mobileconfig' . $append_get);
   die();
 }
+if (!empty($_SESSION['pending_tfa_setup']) || !empty($_SESSION['pending_pw_update'])) {
+  header('Location: /');
+  die();
+}
 
 error_reporting(0);
 
@@ -39,7 +43,7 @@ if (isset($_GET['only_email'])) {
   $onlyEmailAccount = false;
   $description = 'IMAP, CalDAV, CardDAV';
 }
-if (isset($_GET['app_password'])) {
+if (isset($_GET['app_password']) && ($_SESSION['acl']['app_passwds'] ?? '0') == '1') {
   $app_password = true;
   $description .= ' with application password';
 
@@ -148,7 +152,7 @@ echo '<?xml version="1.0" encoding="UTF-8"?>' . "\n";
         <key>CalDAVHostName</key>
         <string><?=$autodiscover_config['caldav']['server']?></string>
         <key>CalDAVPort</key>
-        <real><?=$autodiscover_config['caldav']['port']?></real>
+        <integer><?=$autodiscover_config['caldav']['port']?></integer>
         <key>CalDAVPrincipalURL</key>
         <string>/SOGo/dav/<?=$email?></string>
         <key>CalDAVUseSSL</key>
